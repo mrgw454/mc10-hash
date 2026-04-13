@@ -96,10 +96,13 @@ Two settings in `mame.ini` need updating (`~/.mame/mame.ini` on Linux,
 `%USERPROFILE%\mame\mame.ini` on Windows).
 
 > **Important:** Use **absolute paths** — MAME does not expand `~` or
-> `%USERPROFILE%` in mame.ini.
+> `%USERPROFILE%` in ini files.  Relative paths in `rompath` are resolved
+> relative to the **current working directory**, not the MAME home directory.
+> This means they silently break whenever MAME is launched from a different
+> directory (e.g. from a launcher script or IDE terminal).
 
 **`hashpath`** — your user hash directory must come **before** the MAME
-install's `hash` directory:
+install's `hash` directory so custom software lists override the built-in ones:
 
 Linux:
 ```
@@ -111,17 +114,24 @@ Windows:
 hashpath    C:\Users\<user>\mame\hash;hash
 ```
 
-**`rompath`** — software list zip archives are located via `rompath`, not `swpath`:
+**`rompath`** — software list zip archives are found via `rompath`, not `swpath`.
+Include your software directory with an **absolute path**:
 
 Linux:
 ```
-rompath    software;roms;chds;/media/share1/roms
+rompath    /home/<user>/.mame/software;/home/<user>/.mame/roms;/media/share1/roms
 ```
 
 Windows:
 ```
-rompath    C:\Users\<user>\mame\software;roms
+rompath    C:\Users\<user>\mame\software;C:\Users\<user>\mame\roms;C:\Users\<user>\roms
 ```
+
+> **CoCo-Pi-Launcher users:** the launcher automatically prepends
+> `~/.mame/software` (Linux) or `%USERPROFILE%\mame\software` (Windows) to
+> its `-rompath` argument, so software list entries work correctly regardless
+> of what `mame.ini` contains.  No manual rompath edit is required if you only
+> launch MAME through the launcher.
 
 ### Using the software list in MAME
 
@@ -194,7 +204,11 @@ software/mc10/          Zipped .c10 files for MAME rompath
 
 ### MAME can't find the cassette images
 
-- Confirm `rompath` (not `swpath`) contains the path to your `software/` directory.
+- Confirm `rompath` (not `swpath`) contains the **absolute** path to your
+  `~/.mame/software` directory.  Relative entries like `software` only work
+  when MAME's working directory is `~/.mame`.
+- If using the CoCo-Pi-Launcher, no mame.ini edit is needed — the launcher
+  injects the absolute path automatically.
 - Zip filenames must match the software name in the XML — the script handles
   this automatically.
 
