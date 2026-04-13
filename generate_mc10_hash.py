@@ -40,7 +40,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import unquote, urljoin
-from urllib.request import urlopen, urlretrieve
+from urllib.request import urlopen
 
 # ---------------------------------------------------------------------------
 # Platform
@@ -69,10 +69,14 @@ else:
     MAME_HASH_DIR = Path.home() / '.mame' / 'hash'
 
 # ---------------------------------------------------------------------------
-# Archive source URL
+# Archive source URLs
 # ---------------------------------------------------------------------------
 
-CCA_URL = 'https://colorcomputerarchive.com/repo/MC-10/'
+# Target Software/ directly — other top-level dirs (Bios, Docs, Emulators,
+# Hardware, Images, etc.) contain no .c10 files and would waste scrape time.
+CCA_URLS = [
+    'https://colorcomputerarchive.com/repo/MC-10/Software/',
+]
 
 # ---------------------------------------------------------------------------
 # Filtering
@@ -100,53 +104,73 @@ class _LinkParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag == 'a':
             href = dict(attrs).get('href', '')
-            if href and not href.startswith('?') and not href.startswith('/') and href != '../':
+            # Skip anchors, absolute paths, parent dir, and bare fragments
+            if (href and href != '#'
+                    and not href.startswith('?')
+                    and not href.startswith('/')
+                    and href != '../'):
                 self.links.append(href)
 
 
-def _scrape(url, results, depth, verbose, extensions, exclude_patterns, max_depth=8):
+def _scrape(url, results, seen_urls, depth, verbose, extensions,
+            exclude_patterns, max_depth=6):
     """Recursively scrape a directory listing for files with given extensions."""
-    if depth > max_depth:
+    if depth > max_depth or url in seen_urls:
         return
+    seen_urls.add(url)
     if verbose:
         print(f'  Scanning: {url}')
     try:
         with urlopen(url, timeout=30) as resp:
             html = resp.read().decode('utf-8', errors='replace')
-    except URLError as exc:
+    except Exception as exc:
         print(f'  Warning: could not fetch {url}: {exc}')
         return
 
     parser = _LinkParser()
     parser.feed(html)
 
+    # The CCA Apache listing includes each entry twice (icon + text).
+    # Deduplicate hrefs while preserving order.
+    seen_hrefs = set()
     for href in parser.links:
+        if href in seen_hrefs:
+            continue
+        seen_hrefs.add(href)
+
         decoded = unquote(href)
         if should_exclude(decoded, exclude_patterns):
             continue
         full_url = urljoin(url, href)
         if href.endswith('/'):
-            _scrape(full_url, results, depth + 1, verbose, extensions,
-                    exclude_patterns, max_depth)
+            _scrape(full_url, results, seen_urls, depth + 1, verbose,
+                    extensions, exclude_patterns, max_depth)
         elif any(decoded.lower().endswith(ext) for ext in extensions):
-            results.append((full_url, decoded))
+            if full_url not in seen_urls:
+                results.append((full_url, decoded))
+                seen_urls.add(full_url)
 
 
 def scrape_cca(verbose=False):
-    """Return list of (url, filename) for all MC-10 files on the Archive."""
+    """Return deduplicated list of (url, filename) for MC-10 files on the Archive."""
     results = []
-    _scrape(CCA_URL, results, depth=0, verbose=verbose,
-            extensions=['.c10', '.zip'], exclude_patterns=CCA_EXCLUDE_PATTERNS)
+    seen_urls = set()
+    for base_url in CCA_URLS:
+        _scrape(base_url, results, seen_urls, depth=0, verbose=verbose,
+                extensions=['.c10', '.zip'], exclude_patterns=CCA_EXCLUDE_PATTERNS)
     return results
 
 # ---------------------------------------------------------------------------
 # Download / extract
 # ---------------------------------------------------------------------------
 
+DOWNLOAD_TIMEOUT = 30   # seconds per file
+
 def download_files(urls, dest_dir, verbose=False):
     """Download files into dest_dir, skipping files already present."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     new_count = 0
+    err_count = 0
     for url, filename in urls:
         dest = dest_dir / Path(filename).name
         if dest.exists():
@@ -154,12 +178,19 @@ def download_files(urls, dest_dir, verbose=False):
                 print(f'  Cached:  {dest.name}')
             continue
         print(f'  Download: {dest.name}')
+        tmp = dest.with_suffix(dest.suffix + '.tmp')
         try:
-            urlretrieve(url, dest)
+            with urlopen(url, timeout=DOWNLOAD_TIMEOUT) as resp, \
+                 open(tmp, 'wb') as fh:
+                shutil.copyfileobj(resp, fh)
+            tmp.rename(dest)
             new_count += 1
-        except URLError as exc:
+        except Exception as exc:
             print(f'  Error downloading {dest.name}: {exc}')
-    print(f'  {new_count} new file(s) downloaded.')
+            tmp.unlink(missing_ok=True)
+            err_count += 1
+    print(f'  {new_count} new file(s) downloaded'
+          + (f', {err_count} error(s)' if err_count else '') + '.')
 
 
 def extract_archives(verbose=False):
@@ -428,7 +459,7 @@ def process(args, output_path):
     # Step 1: Download / update sources
     # -----------------------------------------------------------------------
     if not args.no_download:
-        print(f'Scraping {CCA_URL} ...')
+        print(f'Scraping {CCA_URLS[0]} ...')
         urls = scrape_cca(verbose=args.verbose)
         print(f'  Found {len(urls)} file(s) on the Archive.')
         if urls:
@@ -608,7 +639,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             'Sources:\n'
-            f'  CCA:  {CCA_URL}\n'
+            f'  CCA:  {CCA_URLS[0]} (and subdirectories)\n'
             f'  JIMG: {JIMG_REPO_URL}\n'
             f'        subpath: {JIMG_COMPILATION}\n'
             '\n'
