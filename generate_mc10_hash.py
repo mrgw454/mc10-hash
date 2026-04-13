@@ -439,7 +439,7 @@ def build_xml_entry(name, description, publisher, year, usage,
     if usage:
         lines.append(f'{t}{t}<info name="usage" value="{_esc_attr(usage)}" />')
     lines += [
-        f'{t}{t}<part name="cass" interface="cassette">',
+        f'{t}{t}<part name="cass" interface="mc10_cass">',
         f'{t}{t}{t}<dataarea name="cass" size="{filesize}">',
         f'{t}{t}{t}{t}<rom name="{_esc_attr(c10_filename)}" size="{filesize}" '
         f'crc="{crc32}" sha1="{sha1}" offset="0" />',
